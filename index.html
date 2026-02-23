@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Remote Python Runner</title>
+  <style>
+    body { font-family: monospace; padding: 10px; }
+    textarea { width: 100%; height: 150px; }
+    button { width: 100%; padding: 10px; margin-top: 5px; }
+    pre { background: #111; color: #0f0; padding: 10px; height: 200px; overflow-y: auto; white-space: pre-wrap; }
+    #currentScript { margin-top: 10px; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<h3>Remote Python Runner</h3>
+
+<input type="file" id="file" />
+<button id="uploadBtn" onclick="upload()">Upload Script</button>
+<button id="runBtn" onclick="run()" disabled>Run Script</button>
+
+<div id="currentScript">No script uploaded</div>
+
+<pre id="logs"></pre>
+
+<script>
+let currentScript = null;
+let socket = null;
+
+window.onload = () => {
+  currentScript = localStorage.getItem("currentScript");
+  if (currentScript) {
+    document.getElementById("currentScript").textContent = "Current script: " + currentScript;
+    document.getElementById("runBtn").disabled = false;
+    console.log("Loaded currentScript from storage:", currentScript);
+  }
+};
+
+function upload() {
+  const fileInput = document.getElementById("file");
+  if (!fileInput.files.length) {
+    alert("Please select a file first");
+    return;
+  }
+  const form = new FormData();
+  form.append("file", fileInput.files[0]);
+
+  fetch("http://172.18.128.91:8000/upload", {
+    method: "POST",
+    body: form,
+  })
+  .then(response => {
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    return response.json();
+  })
+  .then(data => {
+    console.log("Upload response:", data);
+    currentScript = data.script;
+    localStorage.setItem("currentScript", currentScript);
+    document.getElementById("currentScript").textContent = "Current script: " + currentScript;
+    document.getElementById("runBtn").disabled = false;
+    alert("Uploaded: " + currentScript);
+  })
+  .catch(err => {
+    alert("Upload failed: " + err.message);
+  });
+}
+
+function run() {
+  if (!currentScript) {
+    alert("Please upload a script first");
+    return;
+  }
+
+  fetch(`http://172.18.128.91:8000/run/${currentScript}`, {
+    method: "POST"
+  })
+  .then(async response => {
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`HTTP ${response.status}: ${text}`);
+    }
+    return response.json();
+  })
+  .then(data => {
+    const jobId = data.job_id;
+    document.getElementById("logs").textContent = "";
+    socket = new WebSocket(`ws://172.18.128.91:8000/logs/${jobId}`);
+
+    socket.onmessage = e => {
+      document.getElementById("logs").textContent += e.data + "\n";
+      // Scroll to bottom
+      const logs = document.getElementById("logs");
+      logs.scrollTop = logs.scrollHeight;
+    };
+
+    socket.onerror = e => {
+      alert("WebSocket error");
+    };
+
+    socket.onclose = e => {
+      console.log("WebSocket closed");
+    };
+  })
+  .catch(err => {
+    alert("Run failed: " + err.message);
+  });
+}
+</script>
+
+</body>
+</html>
